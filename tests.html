@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Validator tests</title>
+<style>body{font:16px/1.6 system-ui,sans-serif;max-width:48rem;margin:2rem auto;padding:0 1rem}.pass{color:#1b6b45}.fail{color:#b3261e;white-space:pre-wrap}</style>
+<h1 id="summary">Tests did not run. Keep validator.js in the same folder.</h1><ul id="list"></ul>
+<script src="validator.js"></script>
+<script>
+let passed = 0, failed = 0;
+function test(name, fn) {
+  const li = document.createElement('li');
+  try { fn(); passed++; li.className = 'pass'; li.textContent = 'PASS ' + name; }
+  catch (e) { failed++; li.className = 'fail'; li.textContent = 'FAIL ' + name + ': ' + e.message; }
+  document.getElementById('list').append(li);
+}
+const fail = m => { throw new Error(m); };
+const assert = {
+  ok: (v, m) => v || fail(m || 'expected a true value'),
+  equal: (a, b, m) => Object.is(a, b) || fail(m || `got ${a}, expected ${b}`),
+  deepEqual: (a, b) => JSON.stringify(a) === JSON.stringify(b) || fail(`got ${JSON.stringify(a)}, expected ${JSON.stringify(b)}`),
+  match: (s, re) => re.test(s) || fail(`${s} does not match ${re}`)
+};
+const { validateOne, validateList, toCsv, MESSAGES } = Validator;
+
+const Y = { year: 2026 };
+const GOOD = 'L17110MH1973PLC019786';
+const v = s => validateOne(s, Y);
+const codes = r => r.problems.map(p => p.code);
+const seen = new Set();
+const has = (input, code, positions) => {
+  const p = v(input).problems.find(x => x.code === code);
+  assert.ok(p, `${input}: expected ${code}, got ${codes(v(input))}`);
+  if (positions) assert.deepEqual(p.positions, positions);
+  seen.add(code);
+};
+const at = (pos, text) => GOOD.slice(0, pos - 1) + text + GOOD.slice(pos - 1 + text.length);
+
+test('decodes the CIN from the brief', () => {
+  const r = v(GOOD);
+  assert.equal(r.status, 'valid');
+  assert.equal(r.fields.listing, 'Listed');
+  assert.equal(r.fields.region.label, 'Maharashtra');
+  assert.equal(r.fields.year, 1973);
+  assert.equal(r.fields.companyType.code, 'PLC');
+});
+test('LLPIN shows no state, year or listing status', () => {
+  const r = v('AAA-1234');
+  assert.equal(r.status, 'valid');
+  assert.deepEqual(r.fields, { entity: 'LLP' });
+});
+test('reports every problem, with positions', () => {
+  const r = v('X1711OMH19A3PL1O1978?');
+  assert.equal(r.status, 'invalid');
+  assert.equal(r.fields, null);
+  for (const c of ['symbol', 'first', 'industry', 'letterForDigit', 'yearDigits', 'typeLetters', 'regDigits']) assert.ok(codes(r).includes(c), c);
+});
+test('each CIN segment and its positions', () => {
+  has(at(1, 'X'), 'first', [1]);
+  has(at(2, '17A1B'), 'industry', [4, 6]);
+  has(at(7, 'M4'), 'stateLetters', [8]);
+  has(at(9, '19X3'), 'yearDigits', [11]);
+  has(at(13, 'P1C'), 'typeLetters', [14]);
+  has(at(16, '01978A'), 'regDigits', [21]);
+});
+test('length, joined, symbol and look-alike', () => {
+  has(GOOD.slice(0, 19), 'tooShort');
+  has(GOOD + '99', 'tooLong', []);
+  has(GOOD + GOOD, 'twoJoined');
+  has(at(5, '*'), 'symbol', [5]);
+  has(at(7, '\u041C'), 'lookalike', [7]); // Cyrillic M
+});
+test('wrong length gives only the length', () => {
+  assert.deepEqual(codes(v('X17110MH1973PLC01978')), ['tooShort']);
+});
+test('year limits', () => {
+  has(at(9, '2027'), 'yearFuture', [9, 10, 11, 12]);
+  has(at(9, '1849'), 'yearEarly');
+  assert.equal(v(at(9, '2026')).status, 'valid');
+});
+test('unknown codes are shown, never guessed', () => {
+  has(at(7, 'ZZ'), 'unknownState', [7, 8]);
+  has(at(13, 'QQQ'), 'unknownType', [13, 14, 15]);
+  has(at(16, '000000'), 'regZeros');
+  const r = v(at(7, 'ZZ'));
+  assert.equal(r.status, 'check');
+  assert.equal(r.fields.region.label, 'Unknown code "ZZ"');
+  assert.equal(v(at(13, 'QQQ')).fields.companyType.known, false);
+});
+test('inherited object names are not treated as codes', () => {
+  assert.equal(v(at(13, 'QQQ')).fields.companyType.label, 'Unknown code "QQQ"');
+});
+test('registrar codes do not claim a state', () => {
+  assert.equal(v(at(7, 'UW')).fields.region.type, 'registrar');
+});
+test('O for zero is invalid, with a suggestion that is not applied', () => {
+  const r = v('L1711OMH1973PLC019786');
+  assert.equal(r.status, 'invalid');
+  assert.equal(r.id, 'L1711OMH1973PLC019786');
+  assert.equal(r.suggestion, GOOD);
+  has('L1711OMH1973PLC019786', 'letterForDigit', [6]);
+  assert.equal(v('AAA-12O4').suggestion, 'AAA-1204');
+});
+test('no suggestion when the fix would still be wrong', () => {
+  assert.equal(v('X1711OMH1973PLC019786').suggestion, null);
+});
+test('malformed LLPINs report each position', () => {
+  has('AA1-12A4', 'llpin');
+  has('AA1-12A4', 'llpinChar', [3]);
+  assert.deepEqual(v('AA1-12A4').problems.map(p => p.positions[0]).filter(Boolean), [3, 7]);
+  has('AAA-123', 'llpin');
+  has('AAA-12345', 'llpin', []);
+});
+test('long entry starting like an LLPIN gets one LLPIN message', () => {
+  const r = v('AAA-Y39588137J0134');
+  assert.equal(r.status, 'invalid');
+  assert.deepEqual(codes(r), ['llpin']);
+  assert.deepEqual(r.problems[0].positions, []);
+  assert.match(r.headline, /AAA-1234.*10 characters too many/);
+  assert.equal(v('AAA12345').kind, 'llpin');
+});
+test('text close to neither shows one example of each', () => {
+  for (const s of ['hello', '<img src=x onerror=alert(1)>', 'QWERTYUIOP123456', '123456789012345678901234567890']) {
+    assert.deepEqual(codes(v(s)), ['unreadable'], s);
+    assert.match(v(s).headline, /L17110MH1973PLC019786.*AAA-1234/);
+  }
+});
+test('near lengths say how many are missing or extra', () => {
+  assert.match(v(GOOD.slice(0, 20)).headline, /1 is missing/);
+  assert.match(v(GOOD + '1').headline, /remove 1/);
+});
+test('only certain characters are highlighted', () => {
+  assert.deepEqual(v(at(11, 'X')).problems.flatMap(p => p.positions), [11]);
+  assert.deepEqual(v(GOOD.slice(0, 19) + '*').problems[0].positions, [20]);
+});
+test('other identifiers', () => {
+  has('F01234', 'fcrn');
+  has('ABCDE1234F', 'otherId');
+  has('27ABCDE1234F1Z5', 'otherId');
+  has('hello', 'unreadable');
+});
+test('messy formatting is cleaned and noted', () => {
+  for (const s of [GOOD.toLowerCase(), 'L17110 MH1973 PLC019786', 'L17110-MH-1973-PLC-019786', '\uFEFF' + at(3, '') + '\u200B',
+    `CIN: ${GOOD}`, `1. "${GOOD}".`, GOOD + '\u00A0']) assert.equal(v(s).id, GOOD, JSON.stringify(s));
+  assert.equal(v('aaa1234').id, 'AAA-1234');
+  assert.deepEqual(v('aaa1234').notes, ['Converted to capitals.', 'We added the hyphen.']);
+  assert.equal(v('AAA \u2013 1234').id, 'AAA-1234');
+});
+test('separators, spreadsheet rows and company names', () => {
+  const ids = s => validateList(s, Y).rows.map(r => r.id);
+  assert.deepEqual(ids(`${GOOD}, AAA-1234; AAB-0001`), [GOOD, 'AAA-1234', 'AAB-0001']);
+  assert.deepEqual(ids(`${GOOD} AAA-1234`), [GOOD, 'AAA-1234']);
+  assert.deepEqual(ids(`Acme Limited\t${GOOD}\t08/05/1973`), [GOOD]);
+  assert.deepEqual(ids(`Acme Limited ${GOOD.slice(0, 20)}`), [GOOD.slice(0, 20)]);
+  assert.match(validateList(`Acme Limited ${GOOD}`, Y).rows[0].notes.join(), /Ignored other text: ACME LIMITED/);
+});
+test('a broken number next to a good one is not dropped', () => {
+  assert.equal(validateList(`${GOOD}, U1234XX`, Y).rows.length, 2);
+});
+test('duplicates become one row with count and line numbers', () => {
+  const { rows } = validateList(`${GOOD}\n\nl17110 mh1973plc019786\nAAA-1234`, Y);
+  assert.equal(rows.length, 2);
+  assert.equal(rows[0].count, 2);
+  assert.deepEqual(rows[0].lines, [1, 3]);
+});
+test('empty input and the line limit', () => {
+  for (const s of ['', '   \n\n\t', '\u200B']) { assert.equal(validateList(s).error.code, 'empty'); }
+  assert.equal(validateList('AAA-1234\n'.repeat(10001)).error.code, 'overLimit');
+  assert.equal(validateList('AAA-1234\n'.repeat(10000)).error, null);
+  seen.add('empty').add('overLimit');
+});
+test('5,000 different lines', () => {
+  const list = Array.from({ length: 5000 }, (_, i) => GOOD.slice(0, 15) + String(i + 1).padStart(6, '0')).join('\n');
+  const { rows } = validateList(list, Y);
+  assert.equal(rows.length, 5000);
+  assert.ok(rows.every(r => r.status === 'valid'));
+});
+test('a very long line gives one length problem', () => {
+  assert.deepEqual(codes(v('L1'.repeat(50000))), ['tooLong']);
+});
+test('every message is covered', () => {
+  assert.deepEqual(Object.keys(MESSAGES).filter(k => !seen.has(k)), []);
+});
+test('CSV neutralises formulas and escapes quotes', () => {
+  const csv = toCsv([{ id: '=1+1', status: 'invalid', fields: null, count: 1, lines: [1], problems: [{ message: 'say "x"' }], notes: [] }]);
+  assert.match(csv, /"'=1\+1"/);
+  assert.match(csv, /say ""x""/);
+});
+document.getElementById('summary').textContent = failed ? `${failed} failed, ${passed} passed` : `All ${passed} tests passed`;
+</script></html>

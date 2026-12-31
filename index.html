@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CIN and LLPIN checker</title>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@500&family=IBM+Plex+Sans:wght@400;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+  <h1>Check CINs and LLPINs</h1>
+  <p class="lead">Paste a list, one per line. Your numbers stay in this browser and are not sent anywhere.</p>
+  <label for="input">CINs and LLPINs</label>
+  <textarea id="input" rows="8" spellcheck="false" autocapitalize="characters" placeholder="L17110MH1973PLC019786&#10;AAA-1234"></textarea>
+  <div class="actions">
+    <button id="check" class="primary">Check numbers</button>
+    <button id="example">Try an example</button>
+    <button id="clear">Clear</button>
+  </div>
+  <noscript><p class="alert">This page needs JavaScript to check your list.</p></noscript>
+  <p id="error" class="alert" role="alert" hidden></p>
+
+  <section id="guide">
+    <h2>What a CIN tells you</h2>
+    <div class="anatomy">
+      <span><b>L</b>Listed or unlisted</span><span><b>17110</b>Industry code</span><span><b>MH</b>State or registrar</span>
+      <span><b>1973</b>Year</span><span><b>PLC</b>Company type</span><span><b>019786</b>Registration number</span>
+    </div>
+    <p>An LLPIN, such as AAA-1234, only identifies an LLP. It holds no state or year.</p>
+  </section>
+
+  <section id="results" hidden>
+    <p id="summary" role="status"></p>
+    <div class="actions" id="filters"></div>
+    <div class="actions"><button id="copy">Copy results</button><button id="csv">Download CSV</button><span id="copied" role="status"></span></div>
+    <ol id="rows"></ol>
+    <div class="actions pager"><button id="prev">Previous</button><span id="page"></span><button id="next">Next</button></div>
+  </section>
+
+  <footer>
+    <p id="disclaimer"></p>
+    <p>A CIN changes if a company moves state, lists, delists or changes type, so check the MCA record. State codes and OPC come from private sources.</p>
+  </footer>
+</main>
+<script src="validator.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
